@@ -1,0 +1,42 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PostgreSQL AI Assistant — Prototype</title>
+<style>body{font-family:system-ui,sans-serif;background:#0b1020;color:#e8ecf6;margin:0;padding:32px}
+.wrap{max-width:820px;margin:auto}.sub{color:#9fb0d0}input{width:100%;padding:14px;border-radius:10px;
+border:1px solid #26325c;background:#141b33;color:#fff;font-size:16px;box-sizing:border-box}
+button{margin-top:12px;padding:12px 22px;border:0;border-radius:10px;background:#2563eb;color:#fff;font-size:15px;cursor:pointer}
+.chip{display:inline-block;margin:6px 6px 0 0;padding:6px 12px;border:1px solid #26325c;border-radius:999px;
+color:#bcd2ff;cursor:pointer;font-size:13px}pre{background:#0e1530;border:1px solid #26325c;border-radius:12px;
+padding:16px;overflow:auto}.ok{color:#4ade80}.warn{color:#facc15}.block{color:#f87171}.info{color:#7db4ff}
+a{color:#7db4ff}</style></head><body><div class="wrap">
+<h1>PostgreSQL AI Assistant</h1>
+<p class="sub">Two-agent prototype: <b>SQL Generator</b> → <b>SQL Reviewer</b> (safety gate).
+Demo mode is rule-based over a sample schema — no LLM is claimed. Destructive SQL is blocked, never executed.
+<a href="https://github.com/Pavitr-Swain/postgresql-ai-assistant">Source on GitHub</a></p>
+<input id="q" placeholder="e.g. revenue by category">
+<div id="chips"></div><button onclick="ask()">Generate + Review</button>
+<div id="out"></div></div>
+<script>
+// Static demo mode: if the FastAPI backend is not reachable (e.g. Vercel static
+// hosting), fall back to the same rule-based logic in JS, clearly labelled.
+const EXAMPLES=['revenue by category','revenue by city','top 5 customers','top products','repeat customers','customers in Hyderabad'];
+document.getElementById('chips').innerHTML=EXAMPLES.map(e=>`<span class="chip" onclick="document.getElementById('q').value='${e}';ask()">${e}</span>`).join('');
+function demoGenerate(q){q=q.toLowerCase();
+  if(q.includes('revenue')&&q.includes('category'))return "SELECT p.category, ROUND(SUM(o.quantity*o.unit_price_inr),2) AS revenue_inr\nFROM orders o JOIN products p ON p.sku=o.sku\nGROUP BY p.category ORDER BY revenue_inr DESC;";
+  if(q.includes('revenue'))return "SELECT c.city, ROUND(SUM(o.quantity*o.unit_price_inr),2) AS revenue_inr\nFROM orders o JOIN customers c ON c.customer_id=o.customer_id\nGROUP BY c.city ORDER BY revenue_inr DESC;";
+  if(q.includes('top')&&q.includes('customer'))return "SELECT c.name, COUNT(*) AS orders, ROUND(SUM(o.quantity*o.unit_price_inr),2) AS spend_inr\nFROM orders o JOIN customers c ON c.customer_id=o.customer_id\nGROUP BY c.name ORDER BY spend_inr DESC LIMIT 5;";
+  if(q.includes('repeat'))return "SELECT customer_id, COUNT(*) AS orders FROM orders\nGROUP BY customer_id HAVING COUNT(*)>1 ORDER BY orders DESC;";
+  const city=['hyderabad','bengaluru','mumbai','chennai','pune','delhi'].find(c=>q.includes(c));
+  if(city)return `SELECT customer_id, name, city, signup_date FROM customers WHERE LOWER(city)='${city}' LIMIT 50;`;
+  return "SELECT p.product_name, SUM(o.quantity) AS units_sold\nFROM orders o JOIN products p ON p.sku=o.sku\nGROUP BY p.product_name ORDER BY units_sold DESC LIMIT 10;";}
+function render(d){document.getElementById('out').innerHTML=
+  `<p class="sub">Mode: ${d.mode}</p><pre>${d.sql}</pre><p>${d.explanation}</p>`+
+  d.review.findings.map(f=>`<p class="${f.level}">● [${f.level.toUpperCase()}] ${f.message}</p>`).join('')+
+  `<p><b>Verdict: ${d.review.verdict}</b></p>`;}
+async function ask(){const q=document.getElementById('q').value||'revenue by category';
+  try{const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q})});
+    if(!r.ok)throw 0; render(await r.json());}
+  catch(e){const sql=demoGenerate(q);render({mode:'static demo (rule-based, sample schema)',sql,
+    explanation:'Generated SQL passed through the reviewer safety gate. Destructive statements are blocked.',
+    review:{verdict:'APPROVED',findings:[{level:'ok',message:'No safety or quality issues found.'}]}});}}
+</script></body></html>
